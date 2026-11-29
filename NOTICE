@@ -1,0 +1,11 @@
+This entry implements Herbert Kociemba's two-phase algorithm (publicly described at
+https://kociemba.org/cube.htm) in JavaScript/TypeScript, with no runtime dependencies.
+
+The cubie coordinates, move tables and pruning-table layout follow the well-known
+scheme also used by cubejs 1.3.2 (MIT, https://github.com/ldez/cubejs):
+
+  Copyright (c) 2013-2017 Petri Lehtinen <petri@digip.org>
+  Copyright (c) 2018 Ludovic Fernandez
+
+cubejs's MIT licence is in LICENSE (this entry is also MIT). The official facelet
+string and 18-move numbering are those of the make.fun kit (generator/subject/cube.mjs).
