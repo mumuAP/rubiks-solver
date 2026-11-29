@@ -22,3 +22,12 @@ unclear-licence solvers such as Cube Explorer or min2phase):
     https://cuberoot.me/dev/algorithms/min2phase.
   - A short pre-move prefix/suffix (solve P·C, then append P) to shift where the
     G1 subgroup sits in the manoeuvre, also described in that algorithm note.
+
+  - A joint corner-twist × edge-flip phase-1 pruning table, and enumerating
+    more phase-1 routes so a later route can have a shorter phase 2, as
+    described in that algorithm note and at https://kociemba.org/math/pruning.htm.
+  - Spend most of the node budget on the six views first; only cubes whose
+    incumbent is still longer than 17 moves go on to 1- and 2-move pre-scrambles.
+  - Cancel inverse and same-face turns, and commute opposite faces, in a finished
+    manoeuvre so a pre-move that meets a cancelling suffix is not over-counted.
+

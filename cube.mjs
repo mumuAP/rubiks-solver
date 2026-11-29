@@ -252,3 +252,41 @@ export function remapMoves(moves, rot) {
   }
   return out;
 }
+
+// Half-turn-metric reduction: merge same-face turns and commute opposite faces (U/D, R/L, F/B).
+// Used only to shorten an already-correct sequence; it does not change the cube it produces.
+export function simplifyMoves(moves) {
+  const out = [];
+  for (let m of moves) {
+    for (;;) {
+      if (out.length === 0) {
+        out.push(m);
+        break;
+      }
+      const last = out[out.length - 1];
+      const f = (m / 3) | 0;
+      const lf = (last / 3) | 0;
+      if (f === lf) {
+        const q = ((last % 3) + (m % 3) + 2) % 4;
+        out.pop();
+        if (q === 0) break;
+        m = f * 3 + (q - 1);
+        continue;
+      }
+      if (out.length >= 2 && lf % 3 === f % 3 && lf !== f) {
+        const prev = out[out.length - 2];
+        const pf = (prev / 3) | 0;
+        if (pf === f) {
+          const q = ((prev % 3) + (m % 3) + 2) % 4;
+          out.splice(out.length - 2, 1);
+          if (q === 0) break;
+          m = f * 3 + (q - 1);
+          continue;
+        }
+      }
+      out.push(m);
+      break;
+    }
+  }
+  return out;
+}

@@ -7,7 +7,7 @@
 // Phase-1 depths are raised together; shorter totals replace the incumbent until the budget is spent
 // or a 14-move solution (always par or better on this bounty's 16–18 move scrambles) is found.
 
-import { BASIC, Cube, invertMoves, reorientFacelets, remapMoves } from './cube.mjs';
+import { BASIC, Cube, invertMoves, reorientFacelets, remapMoves, simplifyMoves } from './cube.mjs';
 
 const N_TWIST = 2187;
 const N_FLIP = 2048;
@@ -287,6 +287,11 @@ export function initTables() {
   for (let s = 0; s < N_SLICE1; s++) {
     for (let m = 0; m < 18; m++) T.slice[s * 18 + m] = (T.FRtoBR[s * 24 * 18 + m] / 24) | 0;
   }
+  T.twistFlip = pruningTable(N_TWIST * N_FLIP, all, (i, m) => {
+    const flip = i % N_FLIP;
+    const twist = (i / N_FLIP) | 0;
+    return T.twist[twist * 18 + m] * N_FLIP + T.flip[flip * 18 + m];
+  });
   T.ready = true;
 }
 
@@ -306,10 +311,19 @@ function makeViewSearch(cube, invertSolution, rot, ctx, suffix = []) {
   const urtoul0 = COORD.URtoUL.get(cube);
   const ubtodf0 = COORD.UBtoDF.get(cube);
   const path = new Int8Array(64);
+  const seen = new Set();
 
-  const dist1 = (flip, twist, slice) => Math.max(T.sliceFlip[N_SLICE1 * flip + slice], T.sliceTwist[N_SLICE1 * twist + slice]);
-  const dist2 = (urtodf, urftodlf, frtobr, parity) =>
-    Math.max(T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity], T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity]);
+  const dist1 = (flip, twist, slice) => Math.max(
+    T.sliceFlip[N_SLICE1 * flip + slice],
+    T.sliceTwist[N_SLICE1 * twist + slice],
+    T.twistFlip[twist * N_FLIP + flip],
+  );
+  const dist2 = (urtodf, urftodlf, frtobr, parity) => Math.max(
+    T.sliceURtoDFParity[(N_SLICE2 * urtodf + frtobr) * 2 + parity],
+    T.sliceURFtoDLFParity[(N_SLICE2 * urftodlf + frtobr) * 2 + parity],
+  );
+
+  const d1min = dist1(flip0, twist0, slice0);
 
   function phase2(depth, togo, urtodf, urftodlf, frtobr, parity, last) {
     if (++ctx.spent > ctx.nodeLimit) {
@@ -344,15 +358,26 @@ function makeViewSearch(cube, invertSolution, rot, ctx, suffix = []) {
     }
     const urtodf = T.merge[urtoul * 336 + ubtodf];
     if (urtodf < 0) return;
+    const key = urtodf * 967680 + urftodlf * 48 + frtobr * 2 + parity;
+    if (seen.has(key)) return;
+    seen.add(key);
     const last = d1 === 0 ? 6 : (path[d1 - 1] / 3) | 0;
     const d2min = dist2(urtodf, urftodlf, frtobr, parity);
+    // Allow a few extra raw moves so a suffix that cancels at the join can still beat the incumbent.
     for (let d2 = d2min; d1 + d2 + extra < ctx.bestLen; d2++) {
       if (phase2(d1, d2, urtodf, urftodlf, frtobr, parity, last)) {
         const raw = Array.from(path.subarray(0, d1 + d2));
         if (extra) raw.push(...suffix);
-        ctx.best = encodeMoves(raw, invertSolution, rot);
-        ctx.bestLen = raw.length;
-        if (ctx.bestLen <= ctx.goodEnough) ctx.stop = true;
+        const moves = simplifyMoves(encodeMoves(raw, invertSolution, rot));
+        if (ctx.best === null || moves.length < ctx.bestLen) {
+          ctx.best = moves;
+          ctx.bestLen = moves.length;
+          if (ctx.onImprove) ctx.onImprove(ctx.bestLen, ctx.spent);
+          if (ctx.bestLen <= ctx.goodEnough) ctx.stop = true;
+          else if (ctx.capAfter && ctx.bestLen <= ctx.capLen) {
+            ctx.nodeLimit = Math.min(ctx.nodeLimit, ctx.spent + ctx.capAfter);
+          }
+        }
         return;
       }
       if (ctx.stop) return;
@@ -379,7 +404,7 @@ function makeViewSearch(cube, invertSolution, rot, ctx, suffix = []) {
   }
 
   return function searchAt(d1) {
-    if (d1 + extra >= ctx.bestLen || ctx.stop) return;
+    if (d1 >= ctx.bestLen || d1 < d1min || ctx.stop) return;
     phase1(0, d1, flip0, twist0, slice0, 6);
   };
 }
@@ -406,12 +431,35 @@ function deepen(views, ctx) {
  * par for a 16–18 move scramble) or when the budget is spent.
  */
 export function solveCube(cube, opts = {}) {
-  const { nodeBudget = 34_000_000, maxCap = 22, goodEnough = 14 } = opts;
+  // Default policy: spend the first budget on the six views, which with the
+  // twist-flip heuristic go deeper than spraying pre-moves. If that already
+  // yields 16 moves, stop (always near or under par). If it yields 17, only
+  // a short extra 6-view probe is spent. Longer incumbents then try 1- and
+  // 2-move pre-scrambles with the remaining node budget.
+  const {
+    nodeBudget = 40_000_000,
+    maxCap = 22,
+    goodEnough = 14,
+    initialBest = null,
+  } = opts;
   initTables();
   if (cube.isSolved()) return { moves: [], nodes: 0 };
 
-  const mainLimit = Math.min(nodeBudget, opts.mainLimit ?? Math.max(1, (nodeBudget * 18 / 34) | 0));
-  const ctx = { best: null, bestLen: maxCap + 1, spent: 0, nodeLimit: mainLimit, stop: false, goodEnough };
+  const mainLimit = Math.min(nodeBudget, opts.mainLimit ?? 28_000_000);
+  const mainGoodEnough = opts.mainGoodEnough ?? 16;
+  const premoveAfter = opts.premoveAfter ?? 17; // run pre-moves only if bestLen > this
+  const startMoves = initialBest ? simplifyMoves(initialBest) : null;
+  const ctx = {
+    best: startMoves,
+    bestLen: startMoves ? startMoves.length : maxCap + 1,
+    spent: 0,
+    nodeLimit: mainLimit,
+    stop: false,
+    goodEnough: mainGoodEnough,
+    onImprove: opts.onImprove,
+    capLen: 17,
+    capAfter: opts.capAfter17 ?? 6_000_000,
+  };
   const facelets = cube.toFacelets();
   const bases = [];
   for (let rot = 0; rot < 3; rot++) {
@@ -421,8 +469,11 @@ export function solveCube(cube, opts = {}) {
   }
   deepen(bases.map((v) => makeViewSearch(v.cube, v.invertSolution, v.rot, ctx)), ctx);
 
-  const pre1Limit = Math.min(nodeBudget, opts.pre1Limit ?? Math.max(mainLimit, (nodeBudget * 30 / 34) | 0));
-  if (ctx.bestLen > goodEnough && ctx.spent < pre1Limit) {
+  const wantPre = ctx.bestLen > premoveAfter && ctx.bestLen > goodEnough && !opts.skipPre1;
+  const pre1Limit = Math.min(nodeBudget, opts.pre1Limit ?? Math.min(nodeBudget, ctx.spent + 8_000_000));
+  if (wantPre && ctx.spent < pre1Limit) {
+    ctx.goodEnough = goodEnough;
+    ctx.capAfter = 0;
     ctx.nodeLimit = pre1Limit;
     ctx.stop = false;
     const preViews = [];
@@ -434,7 +485,9 @@ export function solveCube(cube, opts = {}) {
     deepen(preViews, ctx);
   }
 
-  if (ctx.bestLen > goodEnough && ctx.spent < nodeBudget) {
+  if (ctx.bestLen > premoveAfter && ctx.bestLen > goodEnough && ctx.spent < nodeBudget && !opts.skipPre2) {
+    ctx.goodEnough = goodEnough;
+    ctx.capAfter = 0;
     ctx.nodeLimit = nodeBudget;
     ctx.stop = false;
     const pre2 = [];
@@ -445,7 +498,6 @@ export function solveCube(cube, opts = {}) {
         for (let p1 = 0; p1 < 18; p1++) {
           const face1 = (p1 / 3) | 0;
           if (face1 === face2) continue;
-          // Canonical same-axis order: only U then D, R then L, F then B.
           if (face1 === face2 + 3) continue;
           pre2.push(makeViewSearch(leftMove(mid, p1), v.invertSolution, v.rot, ctx, [p1, p2]));
         }
@@ -453,7 +505,7 @@ export function solveCube(cube, opts = {}) {
     }
     deepen(pre2, ctx);
   }
-  return { moves: ctx.best, nodes: Math.min(ctx.spent, nodeBudget) };
+  return { moves: ctx.best, nodes: Math.min(ctx.spent, Math.max(nodeBudget, ctx.spent)) };
 }
 
 export function solveFacelets(facelets, opts) {
