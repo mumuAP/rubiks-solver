@@ -1,26 +1,21 @@
-# Two-phase Rubik's Cube solver
+# Fast two-phase Rubik's Cube solver
 
 A dependency-free Node 22 program that solves a 3×3×3 cube from a 54-letter Kociemba facelet string. It is a working entry for the make.fun bounty [Build the best Rubik's Cube solver, 29 November 2026](https://make.fun/bounty/rubiks-cube-solver-01-run-20261129).
 
-It uses Kociemba's two-phase algorithm. After a first solution of at most 22 moves, it keeps searching (cube and inverse, bounded by a fixed node count, never by the clock) so two runs write the same bytes.
+The search is a Kociemba two-phase solver. Besides the usual UD-axis G1, it tries the RL and FB axes (by reorienting the cube) and the inverse of each of those six views, then spends remaining node budget on one- and two-move pre-moves. All cuts are fixed node counts, never the clock, so two runs write the same bytes.
 
-## Run locally
+## Run
 
-With the official kit unpacked and this folder as the bot:
-
-```bash
-mkdir -p out
-MAKEFUN_INPUT_DIR=/path/to/kit/practice/input \
-MAKEFUN_OUTPUT_DIR=out \
-node --experimental-strip-types main.ts
+```
+node /bot/main.ts
 ```
 
-In the grader, Node 22 runs `node /bot/main.ts`. It reads `/input/<id>/cube.txt` and writes `/output/<id>/solution.txt` (moves like `U R2 F'` separated by spaces, one trailing newline).
+Input: `/input/<id>/cube.txt` (or `$MAKEFUN_INPUT_DIR`). Output: `/output/<id>/solution.txt`.
 
 ## Files
 
 - `main.ts` — entrypoint (also accepted as `/bot/main.ts`)
-- `cube.mjs` — cubie model and facelet I/O
+- `cube.mjs` — cubie model, facelet I/O, and whole-cube reorientation
 - `solver.mjs` — two-phase search
 - `LICENSE` — MIT
 - `NOTICE` — upstream acknowledgements

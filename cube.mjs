@@ -160,3 +160,95 @@ export function parseMoves(text) {
   }
   return out;
 }
+
+// Whole-cube reorientations used to search three G1 axes (UD, RL, FB).
+// Built from a 3-D sticker model of the public Kociemba net; not copied from any solver source.
+// Rotation 0 = identity; 1 = cubing z (U→R→D→L), putting the RL axis where UD was;
+// 2 = cubing x (F→U→B→D), putting the FB axis where UD was.
+// After a re-grip, centre colours are relabelled so the string is again a legal URFDLB net.
+
+function faceStickerCoords() {
+  // Coordinates: R +x, U +y, F +z. Stickers sit at ±1.5 on their face axis.
+  const coords = new Array(54);
+  const set = (face, idx, x, y, z) => { coords[9 * face + idx] = [x, y, z]; };
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) {
+    const a = c - 1;
+    const b = r - 1;
+    set(0, r * 3 + c, a, 1.5, b);       // U: row toward F (+z), col toward R (+x)
+    set(1, r * 3 + c, 1.5, -b, -a);     // R: row toward D, col toward B
+    set(2, r * 3 + c, a, -b, 1.5);      // F: row toward D, col toward R
+    set(3, r * 3 + c, a, -1.5, -b);     // D: row toward B, col toward R (top row touches F)
+    set(4, r * 3 + c, -1.5, -b, a);     // L: row toward D, col toward F
+    set(5, r * 3 + c, -a, -b, -1.5);    // B: row toward D, col toward L
+  }
+  return coords;
+}
+
+const STICKER_XYZ = faceStickerCoords();
+
+function nearestSticker(x, y, z) {
+  let best = 0;
+  let bestD = 1e9;
+  for (let i = 0; i < 54; i++) {
+    const p = STICKER_XYZ[i];
+    const d = (p[0] - x) ** 2 + (p[1] - y) ** 2 + (p[2] - z) ** 2;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+// (x,y,z) -> (y, -x, z): cubing z, U→R, R→D, D→L, L→U, F and B stay.
+const rotZ = (x, y, z) => [y, -x, z];
+// (x,y,z) -> (x, z, -y): cubing x, F→U, U→B, B→D, D→F, R and L stay.
+const rotX = (x, y, z) => [x, z, -y];
+
+function buildReorient(rotate) {
+  const destOf = new Int16Array(54);
+  const colorMap = new Array(6);
+  for (let src = 0; src < 54; src++) {
+    const [x, y, z] = STICKER_XYZ[src];
+    const [X, Y, Z] = rotate(x, y, z);
+    destOf[src] = nearestSticker(X, Y, Z);
+  }
+  for (let f = 0; f < 6; f++) {
+    const destCenter = destOf[9 * f + 4];
+    colorMap[f] = (destCenter / 9) | 0;
+  }
+  // newFacelets[dest] = colorMap[oldFacelets[src]]
+  const srcOf = new Int16Array(54);
+  for (let src = 0; src < 54; src++) srcOf[destOf[src]] = src;
+  // Move remapping: a turn of the new U face is a turn of whichever old face now sits at U.
+  const moveFace = new Int8Array(6);
+  for (let oldF = 0; oldF < 6; oldF++) moveFace[colorMap[oldF]] = oldF;
+  return { srcOf, colorMap: Uint8Array.from(colorMap), moveFace };
+}
+
+const IDENTITY_REORIENT = {
+  srcOf: Int16Array.from({ length: 54 }, (_, i) => i),
+  colorMap: Uint8Array.from([0, 1, 2, 3, 4, 5]),
+  moveFace: Int8Array.from([0, 1, 2, 3, 4, 5]),
+};
+
+export const REORIENTS = [IDENTITY_REORIENT, buildReorient(rotZ), buildReorient(rotX)];
+
+export function reorientFacelets(facelets, rot) {
+  const { srcOf, colorMap } = REORIENTS[rot];
+  let out = '';
+  for (let i = 0; i < 54; i++) out += FACES[colorMap[FACES.indexOf(facelets[srcOf[i]])]];
+  return out;
+}
+
+// Map a solution found on a reoriented cube back to moves of the original cube.
+export function remapMoves(moves, rot) {
+  if (rot === 0) return moves;
+  const { moveFace } = REORIENTS[rot];
+  const out = new Array(moves.length);
+  for (let i = 0; i < moves.length; i++) {
+    const m = moves[i];
+    out[i] = moveFace[(m / 3) | 0] * 3 + (m % 3);
+  }
+  return out;
+}

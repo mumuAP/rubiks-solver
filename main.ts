@@ -9,14 +9,15 @@ import { initTables, solveFacelets } from './solver.mjs';
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// Official wall is 60s for 10 cubes in a 1-CPU gVisor sandbox that is slower than a raw box.
-// Tables take about a second here; the rest of the budget is a fixed node count per cube.
-const NODES_PER_CUBE = 40_000_000;
+// Official wall is 60s for 10 cubes in a 1-CPU gVisor sandbox ~5x slower than this box.
+// Tables take well under a second here. A 34M-node budget (18M on the six views, then
+// 1-premove and 2-premove stages) stays around 8–9 s locally, leaving a margin on the grader.
+const NODES_PER_CUBE = 34_000_000;
 
 initTables();
 for (const id of readdirSync(I).sort()) {
   const facelets = readFileSync(join(I, id, 'cube.txt'), 'utf8').trim();
-  const { moves } = solveFacelets(facelets, { nodeBudget: NODES_PER_CUBE, maxCap: 22 });
+  const { moves } = solveFacelets(facelets, { nodeBudget: NODES_PER_CUBE, mainLimit: 18_000_000, pre1Limit: 30_000_000, maxCap: 22 });
   if (!moves) throw new Error(`${id}: no solution within the node budget`);
   mkdirSync(join(O, id), { recursive: true });
   writeFileSync(join(O, id, 'solution.txt'), moves.map(moveName).join(' ') + '\n');
